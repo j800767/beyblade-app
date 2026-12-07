@@ -16,7 +16,7 @@ REG_FILE = "players_registration.csv"  # 選手報名名單 (上限 18 人)
 SWISS_MATCH_FILE = "swiss_matches.csv"  # 瑞士輪賽程檔案
 PLAYIN_FILE = "playin_matches.csv"  # 18 人外卡附加賽檔案
 FINALS_FILE = "finals_matches.csv"  # 八強單淘汰決賽檔案
-DE18_FILE = "de18_matches.csv"  # 加賽：18人雙敗淘汰賽檔案
+SE18_FILE = "se18_matches.csv"  # 加賽：18人單敗淘汰賽檔案
 
 ADMIN_PASSWORD = "admin"  # 管理員密碼
 
@@ -131,9 +131,9 @@ def save_finals(df: Optional[pd.DataFrame]) -> None:
 
 
 @st.cache_data
-def load_de18() -> Optional[pd.DataFrame]:
-    if os.path.exists(DE18_FILE):
-        df = pd.read_csv(DE18_FILE, dtype=str).fillna("")
+def load_se18() -> Optional[pd.DataFrame]:
+    if os.path.exists(SE18_FILE):
+        df = pd.read_csv(SE18_FILE, dtype=str).fillna("")
         for col in ["選手A", "選手B", "勝者", "敗者"]:
             if col in df.columns:
                 df[col] = (
@@ -143,7 +143,7 @@ def load_de18() -> Optional[pd.DataFrame]:
                 )
             else:
                 df[col] = 0
-        for col in ["match_id", "bracket", "round_name", "p1_label", "p2_label"]:
+        for col in ["match_id", "round_name", "p1_label", "p2_label"]:
             if col in df.columns:
                 df[col] = df[col].astype(str)
             else:
@@ -152,11 +152,11 @@ def load_de18() -> Optional[pd.DataFrame]:
     return None
 
 
-def save_de18(df: Optional[pd.DataFrame]) -> None:
+def save_se18(df: Optional[pd.DataFrame]) -> None:
     if df is not None:
-        df.to_csv(DE18_FILE, index=False, encoding="utf-8-sig")
-    elif os.path.exists(DE18_FILE):
-        os.remove(DE18_FILE)
+        df.to_csv(SE18_FILE, index=False, encoding="utf-8-sig")
+    elif os.path.exists(SE18_FILE):
+        os.remove(SE18_FILE)
     st.cache_data.clear()
 
 
@@ -164,7 +164,7 @@ df_reg = load_registrations()
 df_swiss = load_swiss_matches()
 df_playin = load_playin()
 df_finals = load_finals()
-df_de18 = load_de18()
+df_se18 = load_se18()
 
 player_map = (
     dict(zip(df_reg["編號"], df_reg["選手名稱"])) if not df_reg.empty else {}
@@ -395,406 +395,193 @@ def generate_cutoff_next_round_pairs(current_round: int) -> List[Dict]:
 
 
 # ==========================================
-# 4. 18人雙敗淘汰賽 (加賽) 賽程引擎
+# 4. 18人單敗淘汰賽 (加賽) 賽程引擎
 # ==========================================
-def build_de18_bracket(seeded_ids: List[int]) -> pd.DataFrame:
-    """建立 18 人完整雙敗淘汰賽賽程表 (勝部 17 場 + 敗部 16 場 + 總決賽 1~2 場)"""
+def build_se18_bracket(seeded_ids: List[int]) -> pd.DataFrame:
+    """建立 18 人單敗淘汰賽賽程表 (資格戰2場 + 16強8場 + 八強4場 + 四強2場 + 季軍賽1場 + 冠軍賽1場 = 18場)"""
     s = {i + 1: int(seeded_ids[i]) for i in range(18)}
 
     rows = [
-        # --- 勝部 R1 (2 場：第 15~18 種子搶進 16 強) ---
+        # --- 首輪資格戰 (2 場：第 15~18 順位搶進 16 強) ---
         {
-            "match_id": "W_R1_1",
-            "bracket": "勝部",
-            "round_name": "勝部 R1 (資格戰)",
-            "p1_label": "種子16",
-            "p2_label": "種子17",
+            "match_id": "R1_1",
+            "round_name": "首輪資格戰",
+            "p1_label": "順位16",
+            "p2_label": "順位17",
             "選手A": s[16],
             "選手B": s[17],
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R1_2",
-            "bracket": "勝部",
-            "round_name": "勝部 R1 (資格戰)",
-            "p1_label": "種子15",
-            "p2_label": "種子18",
+            "match_id": "R1_2",
+            "round_name": "首輪資格戰",
+            "p1_label": "順位15",
+            "p2_label": "順位18",
             "選手A": s[15],
             "選手B": s[18],
             "勝者": 0,
             "敗者": 0,
         },
-        # --- 勝部 R2 (8 場：勝部 16 強) ---
+        # --- 16強賽 (8 場) ---
         {
-            "match_id": "W_R2_1",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子1",
-            "p2_label": "勝部R1-1 勝者",
+            "match_id": "R16_1",
+            "round_name": "16強賽",
+            "p1_label": "順位1 (首輪輪空)",
+            "p2_label": "資格戰#1 勝者",
             "選手A": s[1],
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R2_2",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子8",
-            "p2_label": "種子9",
+            "match_id": "R16_2",
+            "round_name": "16強賽",
+            "p1_label": "順位8 (首輪輪空)",
+            "p2_label": "順位9 (首輪輪空)",
             "選手A": s[8],
             "選手B": s[9],
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R2_3",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子4",
-            "p2_label": "種子13",
+            "match_id": "R16_3",
+            "round_name": "16強賽",
+            "p1_label": "順位4 (首輪輪空)",
+            "p2_label": "順位13 (首輪輪空)",
             "選手A": s[4],
             "選手B": s[13],
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R2_4",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子5",
-            "p2_label": "種子12",
+            "match_id": "R16_4",
+            "round_name": "16強賽",
+            "p1_label": "順位5 (首輪輪空)",
+            "p2_label": "順位12 (首輪輪空)",
             "選手A": s[5],
             "選手B": s[12],
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R2_5",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子2",
-            "p2_label": "勝部R1-2 勝者",
+            "match_id": "R16_5",
+            "round_name": "16強賽",
+            "p1_label": "順位2 (首輪輪空)",
+            "p2_label": "資格戰#2 勝者",
             "選手A": s[2],
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R2_6",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子7",
-            "p2_label": "種子10",
+            "match_id": "R16_6",
+            "round_name": "16強賽",
+            "p1_label": "順位7 (首輪輪空)",
+            "p2_label": "順位10 (首輪輪空)",
             "選手A": s[7],
             "選手B": s[10],
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R2_7",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子3",
-            "p2_label": "種子14",
+            "match_id": "R16_7",
+            "round_name": "16強賽",
+            "p1_label": "順位3 (首輪輪空)",
+            "p2_label": "順位14 (首輪輪空)",
             "選手A": s[3],
             "選手B": s[14],
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R2_8",
-            "bracket": "勝部",
-            "round_name": "勝部 R2 (16強)",
-            "p1_label": "種子6",
-            "p2_label": "種子11",
+            "match_id": "R16_8",
+            "round_name": "16強賽",
+            "p1_label": "順位6 (首輪輪空)",
+            "p2_label": "順位11 (首輪輪空)",
             "選手A": s[6],
             "選手B": s[11],
             "勝者": 0,
             "敗者": 0,
         },
-        # --- 勝部 R3 (4 場：勝部八強) ---
+        # --- 八強半準決賽 (4 場) ---
         {
-            "match_id": "W_R3_1",
-            "bracket": "勝部",
-            "round_name": "勝部 R3 (八強)",
-            "p1_label": "勝部R2-1 勝者",
-            "p2_label": "勝部R2-2 勝者",
+            "match_id": "QF_1",
+            "round_name": "八強半準決賽",
+            "p1_label": "16強#1 勝者",
+            "p2_label": "16強#2 勝者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R3_2",
-            "bracket": "勝部",
-            "round_name": "勝部 R3 (八強)",
-            "p1_label": "勝部R2-3 勝者",
-            "p2_label": "勝部R2-4 勝者",
+            "match_id": "QF_2",
+            "round_name": "八強半準決賽",
+            "p1_label": "16強#3 勝者",
+            "p2_label": "16強#4 勝者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R3_3",
-            "bracket": "勝部",
-            "round_name": "勝部 R3 (八強)",
-            "p1_label": "勝部R2-5 勝者",
-            "p2_label": "勝部R2-6 勝者",
+            "match_id": "QF_3",
+            "round_name": "八強半準決賽",
+            "p1_label": "16強#5 勝者",
+            "p2_label": "16強#6 勝者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "W_R3_4",
-            "bracket": "勝部",
-            "round_name": "勝部 R3 (八強)",
-            "p1_label": "勝部R2-7 勝者",
-            "p2_label": "勝部R2-8 勝者",
+            "match_id": "QF_4",
+            "round_name": "八強半準決賽",
+            "p1_label": "16強#7 勝者",
+            "p2_label": "16強#8 勝者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
-        # --- 勝部 SF (2 場：勝部四強) ---
+        # --- 四強準決賽 (2 場) ---
         {
-            "match_id": "W_SF_1",
-            "bracket": "勝部",
-            "round_name": "勝部四強",
-            "p1_label": "勝部R3-1 勝者",
-            "p2_label": "勝部R3-2 勝者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "W_SF_2",
-            "bracket": "勝部",
-            "round_name": "勝部四強",
-            "p1_label": "勝部R3-3 勝者",
-            "p2_label": "勝部R3-4 勝者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 勝部 Final (1 場：勝部冠軍賽) ---
-        {
-            "match_id": "W_Final",
-            "bracket": "勝部",
-            "round_name": "勝部冠軍賽",
-            "p1_label": "勝部四強1 勝者",
-            "p2_label": "勝部四強2 勝者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 敗部 R1 (2 場：勝部R1敗者 vs 勝部R2敗者) ---
-        {
-            "match_id": "L_R1_1",
-            "bracket": "敗部",
-            "round_name": "敗部 R1",
-            "p1_label": "勝部R1-1 敗者",
-            "p2_label": "勝部R2-8 敗者",
+            "match_id": "SF_1",
+            "round_name": "四強準決賽",
+            "p1_label": "八強#1 勝者",
+            "p2_label": "八強#2 勝者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "L_R1_2",
-            "bracket": "敗部",
-            "round_name": "敗部 R1",
-            "p1_label": "勝部R1-2 敗者",
-            "p2_label": "勝部R2-4 敗者",
+            "match_id": "SF_2",
+            "round_name": "四強準決賽",
+            "p1_label": "八強#3 勝者",
+            "p2_label": "八強#4 勝者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
-        # --- 敗部 R2 (4 場：16強落敗區) ---
+        # --- 季軍賽 & 冠軍賽 (2 場) ---
         {
-            "match_id": "L_R2_1",
-            "bracket": "敗部",
-            "round_name": "敗部 R2",
-            "p1_label": "勝部R2-1 敗者",
-            "p2_label": "勝部R2-2 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "L_R2_2",
-            "bracket": "敗部",
-            "round_name": "敗部 R2",
-            "p1_label": "勝部R2-3 敗者",
-            "p2_label": "敗部R1-2 勝者",
+            "match_id": "THIRD",
+            "round_name": "季軍賽",
+            "p1_label": "四強#1 敗者",
+            "p2_label": "四強#2 敗者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
             "敗者": 0,
         },
         {
-            "match_id": "L_R2_3",
-            "bracket": "敗部",
-            "round_name": "敗部 R2",
-            "p1_label": "勝部R2-5 敗者",
-            "p2_label": "勝部R2-6 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "L_R2_4",
-            "bracket": "敗部",
-            "round_name": "敗部 R2",
-            "p1_label": "勝部R2-7 敗者",
-            "p2_label": "敗部R1-1 勝者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 敗部 R3 (4 場：迎戰勝部八強敗者) ---
-        {
-            "match_id": "L_R3_1",
-            "bracket": "敗部",
-            "round_name": "敗部 R3",
-            "p1_label": "敗部R2-1 勝者",
-            "p2_label": "勝部R3-4 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "L_R3_2",
-            "bracket": "敗部",
-            "round_name": "敗部 R3",
-            "p1_label": "敗部R2-2 勝者",
-            "p2_label": "勝部R3-3 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "L_R3_3",
-            "bracket": "敗部",
-            "round_name": "敗部 R3",
-            "p1_label": "敗部R2-3 勝者",
-            "p2_label": "勝部R3-2 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "L_R3_4",
-            "bracket": "敗部",
-            "round_name": "敗部 R3",
-            "p1_label": "敗部R2-4 勝者",
-            "p2_label": "勝部R3-1 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 敗部 R4 (2 場) ---
-        {
-            "match_id": "L_R4_1",
-            "bracket": "敗部",
-            "round_name": "敗部 R4",
-            "p1_label": "敗部R3-1 勝者",
-            "p2_label": "敗部R3-2 勝者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "L_R4_2",
-            "bracket": "敗部",
-            "round_name": "敗部 R4",
-            "p1_label": "敗部R3-3 勝者",
-            "p2_label": "敗部R3-4 勝者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 敗部 R5 (2 場：敗部八強，迎戰勝部四強敗者) ---
-        {
-            "match_id": "L_R5_1",
-            "bracket": "敗部",
-            "round_name": "敗部 R5 (八強)",
-            "p1_label": "敗部R4-1 勝者",
-            "p2_label": "勝部四強2 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "L_R5_2",
-            "bracket": "敗部",
-            "round_name": "敗部 R5 (八強)",
-            "p1_label": "敗部R4-2 勝者",
-            "p2_label": "勝部四強1 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 敗部 SF (1 場：敗部四強) ---
-        {
-            "match_id": "L_SF",
-            "bracket": "敗部",
-            "round_name": "敗部四強",
-            "p1_label": "敗部R5-1 勝者",
-            "p2_label": "敗部R5-2 勝者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 敗部 Final (1 場：敗部冠軍賽，迎戰勝部冠軍賽敗者) ---
-        {
-            "match_id": "L_Final",
-            "bracket": "敗部",
-            "round_name": "敗部冠軍賽",
-            "p1_label": "敗部四強 勝者",
-            "p2_label": "勝部冠軍賽 敗者",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        # --- 總決賽 (1~2 場) ---
-        {
-            "match_id": "GF_1",
-            "bracket": "總決賽",
-            "round_name": "總決賽 第1戰",
-            "p1_label": "勝部冠軍 (0敗)",
-            "p2_label": "敗部冠軍 (1敗)",
-            "選手A": 0,
-            "選手B": 0,
-            "勝者": 0,
-            "敗者": 0,
-        },
-        {
-            "match_id": "GF_2",
-            "bracket": "總決賽",
-            "round_name": "總決賽 Reset 加賽",
-            "p1_label": "勝部冠軍 (1敗)",
-            "p2_label": "敗部冠軍 (1敗)",
+            "match_id": "FINAL",
+            "round_name": "冠軍賽",
+            "p1_label": "四強#1 勝者",
+            "p2_label": "四強#2 勝者",
             "選手A": 0,
             "選手B": 0,
             "勝者": 0,
@@ -804,8 +591,8 @@ def build_de18_bracket(seeded_ids: List[int]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def sync_de18_progression(df: pd.DataFrame) -> pd.DataFrame:
-    """依賽程拓撲順序自動推進勝者與敗者，修改上游時自動清除失效的下游結果"""
+def sync_se18_progression(df: pd.DataFrame) -> pd.DataFrame:
+    """依單敗淘汰賽程自動推進勝者與季軍賽對戰，修改上游時清除失效下游"""
     idx_map = {str(df.at[i, "match_id"]): i for i in df.index}
 
     def wl(mid: str) -> Tuple[int, int]:
@@ -821,108 +608,54 @@ def sync_de18_progression(df: pd.DataFrame) -> pd.DataFrame:
             df.at[i, "勝者"] = 0
             df.at[i, "敗者"] = 0
 
-    # 1. 勝部 R1 -> 勝部 R2 (W_R2_1 & W_R2_5)
-    w_r1_1, l_r1_1 = wl("W_R1_1")
-    w_r1_2, l_r1_2 = wl("W_R1_2")
-    assign("W_R2_1", int(df.at[idx_map["W_R2_1"], "選手A"]), w_r1_1)
-    assign("W_R2_5", int(df.at[idx_map["W_R2_5"], "選手A"]), w_r1_2)
+    # 首輪資格戰 -> 16強
+    w_r1_1, _ = wl("R1_1")
+    w_r1_2, _ = wl("R1_2")
+    assign("R16_1", int(df.at[idx_map["R16_1"], "選手A"]), w_r1_1)
+    assign("R16_5", int(df.at[idx_map["R16_5"], "選手A"]), w_r1_2)
 
-    # 2. 勝部 R2 -> 勝部 R3
-    w_r2_1, l_r2_1 = wl("W_R2_1")
-    w_r2_2, l_r2_2 = wl("W_R2_2")
-    w_r2_3, l_r2_3 = wl("W_R2_3")
-    w_r2_4, l_r2_4 = wl("W_R2_4")
-    w_r2_5, l_r2_5 = wl("W_R2_5")
-    w_r2_6, l_r2_6 = wl("W_R2_6")
-    w_r2_7, l_r2_7 = wl("W_R2_7")
-    w_r2_8, l_r2_8 = wl("W_R2_8")
+    # 16強 -> 八強
+    w_r16_1, _ = wl("R16_1")
+    w_r16_2, _ = wl("R16_2")
+    w_r16_3, _ = wl("R16_3")
+    w_r16_4, _ = wl("R16_4")
+    w_r16_5, _ = wl("R16_5")
+    w_r16_6, _ = wl("R16_6")
+    w_r16_7, _ = wl("R16_7")
+    w_r16_8, _ = wl("R16_8")
 
-    assign("W_R3_1", w_r2_1, w_r2_2)
-    assign("W_R3_2", w_r2_3, w_r2_4)
-    assign("W_R3_3", w_r2_5, w_r2_6)
-    assign("W_R3_4", w_r2_7, w_r2_8)
+    assign("QF_1", w_r16_1, w_r16_2)
+    assign("QF_2", w_r16_3, w_r16_4)
+    assign("QF_3", w_r16_5, w_r16_6)
+    assign("QF_4", w_r16_7, w_r16_8)
 
-    # 3. 勝部 R3 -> 勝部 SF
-    w_r3_1, l_r3_1 = wl("W_R3_1")
-    w_r3_2, l_r3_2 = wl("W_R3_2")
-    w_r3_3, l_r3_3 = wl("W_R3_3")
-    w_r3_4, l_r3_4 = wl("W_R3_4")
+    # 八強 -> 四強
+    w_qf1, _ = wl("QF_1")
+    w_qf2, _ = wl("QF_2")
+    w_qf3, _ = wl("QF_3")
+    w_qf4, _ = wl("QF_4")
 
-    assign("W_SF_1", w_r3_1, w_r3_2)
-    assign("W_SF_2", w_r3_3, w_r3_4)
+    assign("SF_1", w_qf1, w_qf2)
+    assign("SF_2", w_qf3, w_qf4)
 
-    # 4. 勝部 SF -> 勝部 Final
-    w_sf_1, l_sf_1 = wl("W_SF_1")
-    w_sf_2, l_sf_2 = wl("W_SF_2")
-    assign("W_Final", w_sf_1, w_sf_2)
+    # 四強 -> 冠軍賽 & 季軍賽
+    w_sf1, l_sf1 = wl("SF_1")
+    w_sf2, l_sf2 = wl("SF_2")
 
-    # 5. 勝部 Final
-    w_fin, l_fin = wl("W_Final")
-
-    # 6. 敗部 R1 -> 敗部 R2 -> 敗部 R3 -> 敗部 R4 -> 敗部 R5 -> 敗部 SF -> 敗部 Final
-    assign("L_R1_1", l_r1_1, l_r2_8)
-    assign("L_R1_2", l_r1_2, l_r2_4)
-
-    w_lr1_1, _ = wl("L_R1_1")
-    w_lr1_2, _ = wl("L_R1_2")
-
-    assign("L_R2_1", l_r2_1, l_r2_2)
-    assign("L_R2_2", l_r2_3, w_lr1_2)
-    assign("L_R2_3", l_r2_5, l_r2_6)
-    assign("L_R2_4", l_r2_7, w_lr1_1)
-
-    w_lr2_1, _ = wl("L_R2_1")
-    w_lr2_2, _ = wl("L_R2_2")
-    w_lr2_3, _ = wl("L_R2_3")
-    w_lr2_4, _ = wl("L_R2_4")
-
-    assign("L_R3_1", w_lr2_1, l_r3_4)
-    assign("L_R3_2", w_lr2_2, l_r3_3)
-    assign("L_R3_3", w_lr2_3, l_r3_2)
-    assign("L_R3_4", w_lr2_4, l_r3_1)
-
-    w_lr3_1, _ = wl("L_R3_1")
-    w_lr3_2, _ = wl("L_R3_2")
-    w_lr3_3, _ = wl("L_R3_3")
-    w_lr3_4, _ = wl("L_R3_4")
-
-    assign("L_R4_1", w_lr3_1, w_lr3_2)
-    assign("L_R4_2", w_lr3_3, w_lr3_4)
-
-    w_lr4_1, _ = wl("L_R4_1")
-    w_lr4_2, _ = wl("L_R4_2")
-
-    assign("L_R5_1", w_lr4_1, l_sf_2)
-    assign("L_R5_2", w_lr4_2, l_sf_1)
-
-    w_lr5_1, _ = wl("L_R5_1")
-    w_lr5_2, _ = wl("L_R5_2")
-
-    assign("L_SF", w_lr5_1, w_lr5_2)
-    w_lsf, _ = wl("L_SF")
-
-    assign("L_Final", w_lsf, l_fin)
-    w_lfin, _ = wl("L_Final")
-
-    # 7. 總決賽 & Bracket Reset
-    assign("GF_1", w_fin, w_lfin)
-    gf1_w, _ = wl("GF_1")
-    if gf1_w != 0 and gf1_w == w_lfin:
-        assign("GF_2", w_fin, w_lfin)
-    else:
-        assign("GF_2", 0, 0)
+    assign("FINAL", w_sf1, w_sf2)
+    assign("THIRD", l_sf1, l_sf2)
 
     return df
 
 
-def render_de18_card(
+def render_se18_card(
     df: pd.DataFrame,
     row_idx: int,
     title: str,
     is_admin: bool,
     player_name_lookup: Dict[int, str],
 ) -> bool:
-    """渲染雙敗淘汰單場對戰卡片，若有修改回傳 True"""
+    """渲染單敗淘汰單場對戰卡片，若有修改回傳 True"""
     mid = str(df.at[row_idx, "match_id"])
     pa = int(df.at[row_idx, "選手A"])
     pb = int(df.at[row_idx, "選手B"])
@@ -958,7 +691,7 @@ def render_de18_card(
                 if x == 0
                 else f"{x}號 {player_name_lookup.get(x, '')}",
                 index=curr_idx,
-                key=f"de18_sel_{mid}",
+                key=f"se18_sel_{mid}",
                 label_visibility="collapsed",
             )
             if sel != w:
@@ -1001,14 +734,14 @@ st.caption(
     "限定 18 人 瑞士輪淘汰賽（率先滿 3 勝者進入晉級區／外卡戰，先滿 3 敗者淘汰）"
 )
 
-tab1, tab2, tab_tree, tab3, tab4, tab5, tab_de18 = st.tabs([
+tab1, tab2, tab_tree, tab3, tab4, tab5, tab_se18 = st.tabs([
     "📝 選手報名與抽籤",
     "⚔️ 預賽：瑞士輪控制台 (比分登記)",
     "🗺️ 瑞士輪對戰樹 (Swiss Flowchart)",
     "🗓️ 預賽對戰紀錄",
     "🏆 決賽 & 18人外卡附加賽",
     "📊 即時戰績榜 (含得失分與抗快分)",
-    "🔥 加賽：18人雙敗淘汰賽",
+    "🔥 加賽：18人單敗淘汰賽",
 ])
 
 # --- Tab 1: 報名與抽籤 ---
@@ -1135,7 +868,7 @@ with tab1:
                     save_swiss_matches(None)
                     save_playin(None)
                     save_finals(None)
-                    save_de18(None)
+                    save_se18(None)
                     st.toast("已清空所有名單與賽程資料！")
                     st.rerun()
 
@@ -2051,7 +1784,7 @@ with tab4:
                     ].values[0]
 
                     st.success(f"""
-                    ### 🎉 第五屆 三重盃 最終前 4 強榮譽榜：
+                    ### 🎉 第五屆 三重盃 正賽最終前 4 強榮譽榜：
                     * 🥇 **冠軍**：{champion}
                     * 🥈 **亞軍**：{runner_up}
                     * 🥉 **季軍**：{third_place}
@@ -2127,48 +1860,47 @@ with tab5:
             })
         st.table(tb)
 
-# --- Tab 7: 加賽：18人雙敗淘汰賽 ---
-with tab_de18:
-    st.header("🔥 加賽：18人雙敗淘汰賽 (Double Elimination)")
+# --- Tab 7: 加賽：18人單敗淘汰賽 ---
+with tab_se18:
+    st.header("🔥 加賽：18人單敗淘汰賽 (Single Elimination)")
     st.caption(
-        "主賽事結束後加碼賽制：全體 18 位選手皆有兩次機會，累積 2 敗淘汰！"
+        "正賽結束後加碼賽制：全體 18 位選手單敗淘汰（首輪 4 人打資格戰，14 人輪空進 16 強，含季軍賽）"
     )
 
     if len(df_reg) < 18:
         st.warning(
-            f"⏳ 請先在【📝 選手報名與抽籤】湊滿 18 位選手（目前 {len(df_reg)} / 18 人）即可開啟 18 人雙敗淘汰賽！"
+            f"⏳ 請先在【📝 選手報名與抽籤】湊滿 18 位選手（目前 {len(df_reg)} / 18 人）即可開啟 18 人單敗淘汰賽！"
         )
     else:
-        # 確保有可用編號與名稱對照（若尚未執行主賽事抽籤，暫以報名順序 1~18 號對應）
         if (df_reg["編號"] != 0).all():
-            de_p_ids = [int(p) for p in df_reg["編號"].tolist()]
-            de_name_map = dict(zip(df_reg["編號"], df_reg["選手名稱"]))
+            se_p_ids = [int(p) for p in df_reg["編號"].tolist()]
+            se_name_map = dict(zip(df_reg["編號"], df_reg["選手名稱"]))
         else:
-            de_p_ids = list(range(1, 19))
-            de_name_map = {
+            se_p_ids = list(range(1, 19))
+            se_name_map = {
                 i + 1: str(df_reg.iloc[i]["選手名稱"]) for i in range(18)
             }
 
-        # 管理員控制列：產生 / 重置 18 人雙敗對戰表
+        # 管理員控制列：產生 / 重置 18 人單敗對戰表
         if is_admin:
             with st.container(border=True):
                 st.markdown("#### 🛠️ 加賽賽程管理")
-                col_de_btn1, col_de_btn2, col_de_btn3 = st.columns(3)
+                col_se_btn1, col_se_btn2, col_se_btn3 = st.columns(3)
 
-                with col_de_btn1:
+                with col_se_btn1:
                     if st.button(
-                        "🎲 隨機抽籤產生 18 人雙敗表",
+                        "🎲 隨機抽籤產生 18 人單敗表",
                         type="primary",
                         use_container_width=True,
                     ):
-                        rand_ids = de_p_ids.copy()
+                        rand_ids = se_p_ids.copy()
                         random.shuffle(rand_ids)
-                        df_de18 = build_de18_bracket(rand_ids)
-                        save_de18(df_de18)
-                        st.toast("🎲 18 人雙敗淘汰賽（隨機抽籤）已產生！")
+                        df_se18 = build_se18_bracket(rand_ids)
+                        save_se18(df_se18)
+                        st.toast("🎲 18 人單敗淘汰賽（隨機抽籤）已產生！")
                         st.rerun()
 
-                with col_de_btn2:
+                with col_se_btn2:
                     if st.button(
                         "📊 依預賽戰績排名（種子序）產生",
                         type="secondary",
@@ -2188,7 +1920,7 @@ with tab_de18:
                             _,
                         ) = calculate_swiss_cutoff_standings()
                         seeded_ids = sorted(
-                            de_p_ids,
+                            se_p_ids,
                             key=lambda x: (
                                 w_s.get(x, 0),
                                 -l_s.get(x, 0),
@@ -2198,237 +1930,138 @@ with tab_de18:
                             ),
                             reverse=True,
                         )
-                        df_de18 = build_de18_bracket(seeded_ids)
-                        save_de18(df_de18)
-                        st.toast("📊 18 人雙敗淘汰賽（預賽種子序）已產生！")
+                        df_se18 = build_se18_bracket(seeded_ids)
+                        save_se18(df_se18)
+                        st.toast("📊 18 人單敗淘汰賽（預賽種子序）已產生！")
                         st.rerun()
 
-                with col_de_btn3:
-                    confirm_de_reset = st.checkbox(
-                        "確認重置雙敗賽程", key="chk_de18_reset"
+                with col_se_btn3:
+                    confirm_se_reset = st.checkbox(
+                        "確認重置單敗賽程", key="chk_se18_reset"
                     )
                     if st.button(
-                        "🗑️ 清空雙敗加賽紀錄",
+                        "🗑️ 清空單敗加賽紀錄",
                         type="secondary",
                         use_container_width=True,
-                        disabled=not confirm_de_reset,
+                        disabled=not confirm_se_reset,
                     ):
-                        save_de18(None)
-                        st.toast("已清空雙敗淘汰加賽紀錄！")
+                        save_se18(None)
+                        st.toast("已清空單敗淘汰加賽紀錄！")
                         st.rerun()
 
-        if df_de18 is None or df_de18.empty:
+        if df_se18 is None or df_se18.empty:
             st.info(
-                "💡 請管理員點擊上方【🎲 隨機抽籤產生 18 人雙敗表】或【📊 依預賽戰績排名（種子序）產生】即可開始加賽！"
+                "💡 請管理員點擊上方【🎲 隨機抽籤產生 18 人單敗表】或【📊 依預賽戰績排名（種子序）產生】即可開始加賽！"
             )
         else:
-            # 確保資料類型正確
             for col in ["選手A", "選手B", "勝者", "敗者"]:
-                df_de18[col] = (
-                    pd.to_numeric(df_de18[col], errors="coerce")
+                df_se18[col] = (
+                    pd.to_numeric(df_se18[col], errors="coerce")
                     .fillna(0)
                     .astype(int)
                 )
 
             idx_by_id = {
-                str(df_de18.at[i, "match_id"]): i for i in df_de18.index
+                str(df_se18.at[i, "match_id"]): i for i in df_se18.index
             }
 
-            # 統計選手敗場狀態
-            de_losses = {pid: 0 for pid in de_p_ids}
-            for _, r in df_de18.iterrows():
-                lid = int(r["敗者"])
-                if lid in de_losses:
-                    de_losses[lid] += 1
-
-            alive_0 = [
-                f"{p}號 {de_name_map.get(p, '')}"
-                for p in de_p_ids
-                if de_losses[p] == 0
+            eliminated_ids = {
+                int(r["敗者"])
+                for _, r in df_se18.iterrows()
+                if int(r["敗者"]) != 0 and r["match_id"] not in ["SF_1", "SF_2"]
+            }
+            alive_list = [
+                f"{p}號 {se_name_map.get(p, '')}"
+                for p in se_p_ids
+                if p not in eliminated_ids
             ]
-            alive_1 = [
-                f"{p}號 {de_name_map.get(p, '')}"
-                for p in de_p_ids
-                if de_losses[p] == 1
-            ]
-            elim_2 = [
-                f"{p}號 {de_name_map.get(p, '')}"
-                for p in de_p_ids
-                if de_losses[p] >= 2
-            ]
-
-            core_matches = df_de18[df_de18["match_id"] != "GF_2"]
-            done_cnt = sum(1 for w in core_matches["勝者"] if int(w) != 0)
+            done_cnt = sum(1 for w in df_se18["勝者"] if int(w) != 0)
 
             st.info(
-                f"### 📍 加賽進度：已完成 {done_cnt} / {len(core_matches)} 場\n"
-                f"* 🟢 **勝部存活（0 敗｜{len(alive_0)} 人）**：{'、'.join(alive_0) if alive_0 else '無'}\n"
-                f"* 🟡 **敗部存活（1 敗｜{len(alive_1)} 人）**：{'、'.join(alive_1) if alive_1 else '無'}\n"
-                f"* ❌ **已淘汰（2 敗｜{len(elim_2)} 人）**：{'、'.join(elim_2) if elim_2 else '無'}"
+                f"### 📍 加賽進度：已完成 {done_cnt} / {len(df_se18)} 場\n"
+                f"* 🟢 **仍在爭冠／爭季軍行列 ({len(alive_list)} 人)**：{'、'.join(alive_list) if alive_list else '無'}"
             )
 
-            de_updated = False
+            se_updated = False
 
             # ----------------------------------------
-            # 1. 總決賽專區 (Grand Final)
+            # 1. 總決賽與季軍賽榮譽區
             # ----------------------------------------
-            st.subheader("👑 總決賽 (Grand Final)")
-            gf1_idx = idx_by_id["GF_1"]
-            gf2_idx = idx_by_id["GF_2"]
-            gf1_pa = int(df_de18.at[gf1_idx, "選手A"])
-            gf1_pb = int(df_de18.at[gf1_idx, "選手B"])
-            gf1_w = int(df_de18.at[gf1_idx, "勝者"])
+            st.subheader("👑 總決賽 & 季軍賽 (Finals)")
+            col_f1, col_f3 = st.columns(2)
+            with col_f1:
+                se_updated |= render_se18_card(
+                    df_se18,
+                    idx_by_id["FINAL"],
+                    "👑 冠軍賽 (Championship)",
+                    is_admin,
+                    se_name_map,
+                )
+            with col_f3:
+                se_updated |= render_se18_card(
+                    df_se18,
+                    idx_by_id["THIRD"],
+                    "🥉 季軍賽 (3rd Place)",
+                    is_admin,
+                    se_name_map,
+                )
 
-            need_reset = gf1_w != 0 and gf1_w == gf1_pb
+            fin_w = int(df_se18.at[idx_by_id["FINAL"], "勝者"])
+            fin_l = int(df_se18.at[idx_by_id["FINAL"], "敗者"])
+            thd_w = int(df_se18.at[idx_by_id["THIRD"], "勝者"])
 
-            if need_reset:
-                col_gf1, col_gf2 = st.columns(2)
-                with col_gf1:
-                    de_updated |= render_de18_card(
-                        df_de18,
-                        gf1_idx,
-                        "總決賽 第1戰（敗部冠軍勝出 ➔ 觸發加賽！）",
-                        is_admin,
-                        de_name_map,
-                    )
-                with col_gf2:
-                    de_updated |= render_de18_card(
-                        df_de18,
-                        gf2_idx,
-                        "🔥 總決賽 Reset 加賽（雙方皆 1 敗，一戰定生死）",
-                        is_admin,
-                        de_name_map,
-                    )
-            else:
-                col_gf1, _ = st.columns([1, 1])
-                with col_gf1:
-                    de_updated |= render_de18_card(
-                        df_de18,
-                        gf1_idx,
-                        "總決賽 第1戰（勝部冠軍贏即奪冠；敗部冠軍贏則進入加賽）",
-                        is_admin,
-                        de_name_map,
-                    )
-
-            # 檢查雙敗加賽前 4 名是否出爐
-            gf2_w = int(df_de18.at[gf2_idx, "勝者"])
-            de_champ = 0
-            de_runner = 0
-            if gf1_w != 0 and gf1_w == gf1_pa:
-                de_champ = gf1_w
-                de_runner = int(df_de18.at[gf1_idx, "敗者"])
-            elif need_reset and gf2_w != 0:
-                de_champ = gf2_w
-                de_runner = int(df_de18.at[gf2_idx, "敗者"])
-
-            if de_champ != 0:
-                de_3rd = int(df_de18.at[idx_by_id["L_Final"], "敗者"])
-                de_4th = int(df_de18.at[idx_by_id["L_SF"], "敗者"])
+            if fin_w != 0 and thd_w != 0:
                 st.balloons()
                 st.success(f"""
-                ### 🎉 18人雙敗淘汰加賽 最終前 4 強榮譽榜：
-                * 🥇 **冠軍**：{de_champ}號 {de_name_map.get(de_champ, '')}
-                * 🥈 **亞軍**：{de_runner}號 {de_name_map.get(de_runner, '')}
-                * 🥉 **季軍**：{de_3rd}號 {de_name_map.get(de_3rd, '')}
-                * 🏅 **殿軍**：{de_4th}號 {de_name_map.get(de_4th, '')}
+                ### 🎉 18人單敗淘汰加賽 最終前 3 強榮譽榜：
+                * 🥇 **冠軍（BX-23 鳳凰飛翼）**：{fin_w}號 {se_name_map.get(fin_w, '')}
+                * 🥈 **亞軍（UX-17 隕星龍騎士）**：{fin_l}號 {se_name_map.get(fin_l, '')}
+                * 🥉 **季軍（BX-49 蒼龍突襲）**：{thd_w}號 {se_name_map.get(thd_w, '')}
                 """)
 
             st.write("---")
 
             # ----------------------------------------
-            # 2. 勝部賽程樹 (Winners Bracket)
+            # 2. 單敗淘汰賽程樹 (4 欄橫向展開)
             # ----------------------------------------
-            st.subheader("🔵 勝部賽程 (Winners Bracket｜0 敗區)")
-            w_cols = st.columns(5)
+            st.subheader("⚔️ 單敗淘汰賽程樹")
+            b_cols = st.columns(4)
 
-            w_rounds = [
-                ("勝部 R1 (資格戰)", ["W_R1_1", "W_R1_2"]),
+            rounds_cfg = [
+                ("1️⃣ 首輪資格戰 (搶16強)", ["R1_1", "R1_2"]),
                 (
-                    "勝部 R2 (16強)",
+                    "2️⃣ 16強賽 (Round of 16)",
                     [
-                        "W_R2_1",
-                        "W_R2_2",
-                        "W_R2_3",
-                        "W_R2_4",
-                        "W_R2_5",
-                        "W_R2_6",
-                        "W_R2_7",
-                        "W_R2_8",
+                        "R16_1",
+                        "R16_2",
+                        "R16_3",
+                        "R16_4",
+                        "R16_5",
+                        "R16_6",
+                        "R16_7",
+                        "R16_8",
                     ],
                 ),
                 (
-                    "勝部 R3 (八強)",
-                    ["W_R3_1", "W_R3_2", "W_R3_3", "W_R3_4"],
+                    "3️⃣ 八強半準決賽 (QF)",
+                    ["QF_1", "QF_2", "QF_3", "QF_4"],
                 ),
-                ("勝部四強", ["W_SF_1", "W_SF_2"]),
-                ("勝部冠軍賽", ["W_Final"]),
+                ("4️⃣ 四強準決賽 (SF)", ["SF_1", "SF_2"]),
             ]
 
-            for col_i, (r_title, m_ids) in enumerate(w_rounds):
-                with w_cols[col_i]:
+            for col_i, (r_title, m_ids) in enumerate(rounds_cfg):
+                with b_cols[col_i]:
                     st.markdown(f"##### **{r_title}**")
                     for m_i, mid in enumerate(m_ids, 1):
-                        card_title = (
-                            f"{r_title} #{m_i}" if len(m_ids) > 1 else r_title
-                        )
-                        de_updated |= render_de18_card(
-                            df_de18,
+                        se_updated |= render_se18_card(
+                            df_se18,
                             idx_by_id[mid],
-                            card_title,
+                            f"{r_title.split(' ')[1]} #{m_i}",
                             is_admin,
-                            de_name_map,
+                            se_name_map,
                         )
 
-            st.write("---")
-
-            # ----------------------------------------
-            # 3. 敗部賽程樹 (Losers Bracket)
-            # ----------------------------------------
-            st.subheader("🔴 敗部賽程 (Losers Bracket｜1 敗區，再敗淘汰)")
-            l_row1_cols = st.columns(4)
-            l_rounds_row1 = [
-                ("敗部 R1", ["L_R1_1", "L_R1_2"]),
-                ("敗部 R2", ["L_R2_1", "L_R2_2", "L_R2_3", "L_R2_4"]),
-                ("敗部 R3", ["L_R3_1", "L_R3_2", "L_R3_3", "L_R3_4"]),
-                ("敗部 R4", ["L_R4_1", "L_R4_2"]),
-            ]
-
-            for col_i, (r_title, m_ids) in enumerate(l_rounds_row1):
-                with l_row1_cols[col_i]:
-                    st.markdown(f"##### **{r_title}**")
-                    for m_i, mid in enumerate(m_ids, 1):
-                        de_updated |= render_de18_card(
-                            df_de18,
-                            idx_by_id[mid],
-                            f"{r_title} #{m_i}",
-                            is_admin,
-                            de_name_map,
-                        )
-
-            st.write("")
-            l_row2_cols = st.columns(3)
-            l_rounds_row2 = [
-                ("敗部 R5 (八強)", ["L_R5_1", "L_R5_2"]),
-                ("敗部四強", ["L_SF"]),
-                ("敗部冠軍賽", ["L_Final"]),
-            ]
-
-            for col_i, (r_title, m_ids) in enumerate(l_rounds_row2):
-                with l_row2_cols[col_i]:
-                    st.markdown(f"##### **{r_title}**")
-                    for m_i, mid in enumerate(m_ids, 1):
-                        card_title = (
-                            f"{r_title} #{m_i}" if len(m_ids) > 1 else r_title
-                        )
-                        de_updated |= render_de18_card(
-                            df_de18,
-                            idx_by_id[mid],
-                            card_title,
-                            is_admin,
-                            de_name_map,
-                        )
-
-            if de_updated:
-                df_de18 = sync_de18_progression(df_de18)
-                save_de18(df_de18)
+            if se_updated:
+                df_se18 = sync_se18_progression(df_se18)
+                save_se18(df_se18)
                 st.rerun()
