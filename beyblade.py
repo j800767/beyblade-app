@@ -1,3 +1,4 @@
+from functools import cmp_to_key
 import os
 import random
 from typing import Dict, List, Optional, Set, Tuple
@@ -172,7 +173,7 @@ player_map = (
 
 
 # ==========================================
-# 3. 計算邏輯 (瑞士輪 + 抗快分 + 比分得失分 + 輪空保底)
+# 3. 計算邏輯 (瑞士輪 + 抗快分 + 得失分 + 對戰勝負關係 + 輪空保底)
 # ==========================================
 def calculate_swiss_cutoff_standings() -> Tuple[
     Dict[int, int],  # wins
@@ -186,6 +187,8 @@ def calculate_swiss_cutoff_standings() -> Tuple[
     List[int],  # active
     Set[Tuple[int, int]],  # played_pairs
     Dict[int, int],  # bye_counts
+    Dict[Tuple[int, int], int],  # h2h_winners
+    Set[int],  # unresolved_ties
 ]:
     total_p = len(df_reg) if not df_reg.empty else 18
     player_ids = (
@@ -201,6 +204,7 @@ def calculate_swiss_cutoff_standings() -> Tuple[
     scores_against = {p_id: 0 for p_id in player_ids}
     bye_counts = {p_id: 0 for p_id in player_ids}
     played_pairs = set()
+    h2h_winners: Dict[Tuple[int, int], int] = {}
 
     if df_swiss is not None and not df_swiss.empty:
         for _, r in df_swiss.iterrows():
@@ -220,7 +224,8 @@ def calculate_swiss_cutoff_standings() -> Tuple[
 
             # 正常對戰
             if p1 != 0 and p2 != 0:
-                played_pairs.add(tuple(sorted([p1, p2])))
+                pair = tuple(sorted([p1, p2]))
+                played_pairs.add(pair)
                 if p1 in opponents:
                     opponents[p1].add(p2)
                 if p2 in opponents:
@@ -234,6 +239,7 @@ def calculate_swiss_cutoff_standings() -> Tuple[
                     scores_against[p2] += s1
 
                 if w != 0:
+                    h2h_winners[pair] = w
                     l = p2 if w == p1 else p1
                     if w in wins:
                         wins[w] += 1
@@ -260,6 +266,39 @@ def calculate_swiss_cutoff_standings() -> Tuple[
         )
         point_diff[p_id] = scores_for[p_id] - scores_against[p_id]
 
+    def stats_tuple(x: int) -> Tuple[int, int, int, int, int]:
+        return (
+            wins[x],
+            -losses[x],
+            buchholz[x],
+            point_diff[x],
+            scores_for[x],
+        )
+
+    def cmp_players_desc(a: int, b: int) -> int:
+        ta, tb = stats_tuple(a), stats_tuple(b)
+        if ta != tb:
+            return -1 if ta > tb else 1
+        # 前五項完全平手時，比較雙方對戰勝負關係 (Head-to-Head)
+        pair = tuple(sorted([a, b]))
+        if pair in h2h_winners:
+            if h2h_winners[pair] == a:
+                return -1
+            elif h2h_winners[pair] == b:
+                return 1
+        return 0
+
+    # 找出「五項積分完全相同且預賽未交手」的完全平手選手
+    unresolved_ties: Set[int] = set()
+    for i in range(len(player_ids)):
+        for j in range(i + 1, len(player_ids)):
+            pa, pb = player_ids[i], player_ids[j]
+            if stats_tuple(pa) == stats_tuple(pb):
+                pair = tuple(sorted([pa, pb]))
+                if pair not in h2h_winners:
+                    unresolved_ties.add(pa)
+                    unresolved_ties.add(pb)
+
     qualified = []
     eliminated = []
     active = []
@@ -272,17 +311,9 @@ def calculate_swiss_cutoff_standings() -> Tuple[
         else:
             active.append(p_id)
 
-    sort_key = lambda x: (
-        wins[x],
-        -losses[x],
-        buchholz[x],
-        point_diff[x],
-        scores_for[x],
-    )
-
-    qualified.sort(key=sort_key, reverse=True)
-    active.sort(key=sort_key, reverse=True)
-    eliminated.sort(key=sort_key, reverse=True)
+    qualified.sort(key=cmp_to_key(cmp_players_desc))
+    active.sort(key=cmp_to_key(cmp_players_desc))
+    eliminated.sort(key=cmp_to_key(cmp_players_desc))
 
     return (
         wins,
@@ -296,6 +327,8 @@ def calculate_swiss_cutoff_standings() -> Tuple[
         active,
         played_pairs,
         bye_counts,
+        h2h_winners,
+        unresolved_ties,
     )
 
 
@@ -312,6 +345,8 @@ def generate_cutoff_next_round_pairs(current_round: int) -> List[Dict]:
         active,
         played_pairs,
         bye_counts,
+        _,
+        _,
     ) = calculate_swiss_cutoff_standings()
 
     match_data = []
@@ -937,6 +972,8 @@ with tab2:
             active,
             _,
             _,
+            _,
+            _,
         ) = calculate_swiss_cutoff_standings()
 
         current_max_round = int(df_swiss["輪次"].max())
@@ -1128,6 +1165,8 @@ with tab_tree:
             active,
             _,
             _,
+            _,
+            _,
         ) = calculate_swiss_cutoff_standings()
 
         col_q, col_e = st.columns(2)
@@ -1267,7 +1306,7 @@ with tab3:
                 hide_index=True,
             )
 
-# --- Tab 5: 決賽 & 18人外卡賽 (原汁原味保留不動) ---
+# --- Tab 5: 決賽 & 18人外卡賽 ---
 with tab4:
     st.header("🏆 決賽 & 18人外卡附加賽 (Play-In Match)")
     (
@@ -1282,14 +1321,16 @@ with tab4:
         active,
         _,
         _,
+        h2h_winners,
+        unresolved_ties,
     ) = calculate_swiss_cutoff_standings()
 
-    if len(qualified) < 8:
+    if len(active) > 0 or len(qualified) < 8:
         st.warning(
-            f"⏳ 預賽尚未篩選出至少 8 位 3 勝選手（目前已有 {len(qualified)} 位 3 勝）"
+            f"⏳ 預賽瑞士輪尚未全數完賽（目前 {len(qualified)} 位 3 勝、尚有 {len(active)} 位選手比賽中），請待預賽全部結束後再進行外卡戰與八強抽籤！"
         )
     else:
-        st.success(f"🎉 預賽已有 {len(qualified)} 位選手取得 3 勝！")
+        st.success(f"🎉 預賽已全數完賽，共有 {len(qualified)} 位選手取得 3 勝！")
 
         final_8_players = []
 
@@ -1297,19 +1338,75 @@ with tab4:
             final_8_players = qualified.copy()
             st.info("💡 剛好 8 人 3 勝晉級，無需進行外卡賽，直通八強！")
         elif len(qualified) >= 9:
+            # 檢查第 7、8、9 名邊緣是否有「五項積分完全相同且預賽未交手」的同分爭議
+            def q_stats(x: int) -> Tuple[int, int, int, int, int]:
+                return (
+                    wins[x],
+                    -losses[x],
+                    buchholz[x],
+                    point_diff[x],
+                    scores_for[x],
+                )
+
+            boundary_tie_group = [
+                p
+                for p in qualified
+                if p in unresolved_ties
+                and (
+                    q_stats(p) == q_stats(qualified[6])
+                    or q_stats(p) == q_stats(qualified[7])
+                    or q_stats(p) == q_stats(qualified[8])
+                )
+            ]
+
             top_7 = qualified[:7]
             p8 = qualified[7]
             p9 = qualified[8]
 
+            if len(boundary_tie_group) >= 2:
+                tie_names = "、".join([
+                    f"**{p}號 {player_map.get(p,'')}**"
+                    for p in boundary_tie_group
+                ])
+                st.warning(
+                    f"⚠️ **偵測到晉級邊緣名次完全同分且預賽未交手**：{tie_names}\n\n"
+                    f"建議現場以 **「1 分驟死戰（搶 1 分先勝）」或「抽籤／猜拳」** 決定誰拿保送席、誰打外卡戰；管理員可直接在下方調整外卡對戰選手！"
+                )
+                if is_admin:
+                    with st.container(border=True):
+                        st.markdown("##### 🔧 同分裁定：手動指定外卡對戰組合")
+                        c_t1, c_t2 = st.columns(2)
+                        with c_t1:
+                            p8 = st.selectbox(
+                                "外卡戰 選手 A（第 8 種子）：",
+                                qualified,
+                                index=qualified.index(p8),
+                                format_func=lambda x: f"{x}號 {player_map.get(x,'')} (排名第{qualified.index(x)+1})",
+                                key="override_p8",
+                            )
+                        with c_t2:
+                            rem_q = [p for p in qualified if p != p8]
+                            default_p9_idx = (
+                                rem_q.index(p9) if p9 in rem_q else 0
+                            )
+                            p9 = st.selectbox(
+                                "外卡戰 選手 B（第 9 種子）：",
+                                rem_q,
+                                index=default_p9_idx,
+                                format_func=lambda x: f"{x}號 {player_map.get(x,'')} (排名第{qualified.index(x)+1})",
+                                key="override_p9",
+                            )
+                        top_7 = [p for p in qualified if p not in [p8, p9]][:7]
+
             st.write("### ⚔️ 第一階段：18人外卡生死戰 (Play-In Match)")
             st.markdown(
-                "* 🏆 **前 1~7 名 (保送八強)**："
+                "* 🏆 **保送八強名單 (7 人)**："
                 + "、".join([
                     f"**{p}號 {player_map.get(p,'')}**" for p in top_7
                 ])
                 + f"""
-            * ⚔️ **第 8 名 🆚 第 9 名 (爭奪最後 1 張八強門票)**：
-              * **外卡生死戰**：{p8}號 {player_map.get(p8,'')} (差:{point_diff[p8]:+d}) 🆚 {p9}號 {player_map.get(p9,'')} (差:{point_diff[p9]:+d})
+            * ⚔️ **外卡生死戰 (爭奪最後 1 張八強門票)**：
+              * {p8}號 {player_map.get(p8,'')} (抗快:{buchholz[p8]}｜差:{point_diff[p8]:+d}) 🆚 {p9}號 {player_map.get(p9,'')} (抗快:{buchholz[p9]}｜差:{point_diff[p9]:+d})
             """
             )
 
@@ -1793,9 +1890,9 @@ with tab4:
         else:
             st.info("⏳ 請先完成外卡戰以判定最終 8 強名單！")
 
-# --- Tab 6: 戰績榜 (含得失分) ---
+# --- Tab 6: 戰績榜 (含得失分與對戰勝負比序) ---
 with tab5:
-    st.header("📊 即時戰績榜 (依 勝 ➔ 敗 ➔ 抗快 ➔ 得失分 排序)")
+    st.header("📊 即時戰績榜 (依 勝 ➔ 敗 ➔ 抗快 ➔ 得失分 ➔ 對戰勝負 排序)")
     if df_swiss is not None:
         (
             wins,
@@ -1809,26 +1906,12 @@ with tab5:
             active,
             _,
             _,
+            h2h_winners,
+            unresolved_ties,
         ) = calculate_swiss_cutoff_standings()
 
-        total_p = len(df_reg) if not df_reg.empty else 18
-        p_ids = (
-            [int(p) for p in df_reg["編號"] if p != 0]
-            if not df_reg.empty and (df_reg["編號"] != 0).any()
-            else list(range(1, total_p + 1))
-        )
-
-        all_p_sorted = sorted(
-            p_ids,
-            key=lambda x: (
-                wins[x],
-                -losses[x],
-                buchholz[x],
-                point_diff[x],
-                scores_for[x],
-            ),
-            reverse=True,
-        )
+        # 依最新完整比序規則排列全體選手（qualified -> active -> eliminated）
+        all_p_sorted = qualified + active + eliminated
 
         tb = []
         for rank_idx, p_id in enumerate(all_p_sorted, 1):
@@ -1845,6 +1928,9 @@ with tab5:
                     st_str = "🏆 已晉級八強"
             elif p_id in eliminated:
                 st_str = "❌ 已淘汰"
+
+            if p_id in unresolved_ties:
+                st_str += " ⚠️完全同分"
 
             tb.append({
                 "排名名次": f"第 {rank_idx} 名",
@@ -1907,29 +1993,21 @@ with tab_se18:
                         use_container_width=True,
                     ):
                         (
-                            w_s,
-                            l_s,
-                            b_s,
-                            pd_s,
-                            sf_s,
                             _,
                             _,
+                            _,
+                            _,
+                            _,
+                            _,
+                            q_s,
+                            e_s,
+                            a_s,
                             _,
                             _,
                             _,
                             _,
                         ) = calculate_swiss_cutoff_standings()
-                        seeded_ids = sorted(
-                            se_p_ids,
-                            key=lambda x: (
-                                w_s.get(x, 0),
-                                -l_s.get(x, 0),
-                                b_s.get(x, 0),
-                                pd_s.get(x, 0),
-                                sf_s.get(x, 0),
-                            ),
-                            reverse=True,
-                        )
+                        seeded_ids = q_s + a_s + e_s
                         df_se18 = build_se18_bracket(seeded_ids)
                         save_se18(df_se18)
                         st.toast("📊 18 人單敗淘汰賽（預賽種子序）已產生！")
