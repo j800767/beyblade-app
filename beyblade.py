@@ -76,20 +76,11 @@ def save_de11(df: Optional[pd.DataFrame]) -> None:
     st.cache_data.clear()
 
 
-df_reg = load_registrations()
-df_de11 = load_de11()
-bracket_started = df_de11 is not None and not df_de11.empty
-
-player_map: Dict[int, str] = (
-    dict(zip(df_reg["編號"], df_reg["選手名稱"])) if not df_reg.empty else {}
-)
-
-
 # ==========================================
-# 3. 11人雙敗淘汰賽程引擎 (勝部10場 + 敗部9場 + 總決賽1~2場)
+# 3. 11人雙敗淘汰賽程引擎 (勝部10場 + 敗部9場 + 季殿軍加賽1場 + 總決賽1~2場)
 # ==========================================
 def build_de11_bracket(seeded_ids: List[int]) -> pd.DataFrame:
-    """建立 11 人標準雙敗淘汰賽程表（Seeds 1~5 首輪輪空，Seeds 6~11 打勝部 R1）"""
+    """建立 11 人標準雙敗淘汰賽程表（含季殿軍加賽，Seeds 1~5 首輪輪空，Seeds 6~11 打勝部 R1）"""
     s = {i + 1: int(seeded_ids[i]) for i in range(11)}
 
     rows = [
@@ -311,6 +302,18 @@ def build_de11_bracket(seeded_ids: List[int]) -> pd.DataFrame:
             "勝者": 0,
             "敗者": 0,
         },
+        # --- 季殿軍加賽 (1 場：敗部冠軍賽敗者 vs 敗部四強敗者) ---
+        {
+            "match_id": "THIRD",
+            "bracket": "季軍加賽",
+            "round_name": "季殿軍加賽",
+            "p1_label": "敗部冠軍賽 敗者",
+            "p2_label": "敗部四強 敗者",
+            "選手A": 0,
+            "選手B": 0,
+            "勝者": 0,
+            "敗者": 0,
+        },
         # --- 總決賽 (1~2 場) ---
         {
             "match_id": "GF_1",
@@ -405,10 +408,14 @@ def sync_de11_progression(df: pd.DataFrame) -> pd.DataFrame:
 
     # 7. 敗部 SF -> 敗部 Final
     assign("L_SF", w_lr3_1, w_lr3_2)
-    w_lsf, _ = wl("L_SF")
+    w_lsf, l_lsf = wl("L_SF")
 
     assign("L_Final", w_lsf, l_fin)
-    w_lfin, _ = wl("L_Final")
+    w_lfin, l_lfin = wl("L_Final")
+
+    # 7.5 季殿軍加賽 (敗部冠軍賽敗者 vs 敗部四強敗者)
+    if "THIRD" in idx_map:
+        assign("THIRD", l_lfin, l_lsf)
 
     # 8. 總決賽 & Bracket Reset
     assign("GF_1", w_fin, w_lfin)
@@ -418,6 +425,33 @@ def sync_de11_progression(df: pd.DataFrame) -> pd.DataFrame:
     else:
         assign("GF_2", 0, 0)
 
+    return df
+
+
+def ensure_third_match(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    """相容舊版 de11_matches.csv：若缺少 THIRD 場次，自動補上並同步帶入對戰選手"""
+    if df is None or df.empty:
+        return df
+    if "THIRD" not in df["match_id"].astype(str).values:
+        third_row = pd.DataFrame([
+            {
+                "match_id": "THIRD",
+                "bracket": "季軍加賽",
+                "round_name": "季殿軍加賽",
+                "p1_label": "敗部冠軍賽 敗者",
+                "p2_label": "敗部四強 敗者",
+                "選手A": 0,
+                "選手B": 0,
+                "勝者": 0,
+                "敗者": 0,
+            }
+        ])
+        gf_mask = df["match_id"].astype(str).isin(["GF_1", "GF_2"])
+        df = pd.concat(
+            [df[~gf_mask], third_row, df[gf_mask]], ignore_index=True
+        )
+        df = sync_de11_progression(df)
+        save_de11(df)
     return df
 
 
@@ -479,6 +513,16 @@ def render_de11_card(
     return False
 
 
+# 載入資料並自動補齊舊檔缺少的季殿軍加賽
+df_reg = load_registrations()
+df_de11 = ensure_third_match(load_de11())
+bracket_started = df_de11 is not None and not df_de11.empty
+
+player_map: Dict[int, str] = (
+    dict(zip(df_reg["編號"], df_reg["選手名稱"])) if not df_reg.empty else {}
+)
+
+
 # ==========================================
 # 4. 側邊欄與管理員驗證
 # ==========================================
@@ -504,7 +548,7 @@ if is_admin_check:
 # ==========================================
 st.title("💥 戰鬥陀螺 11人雙敗淘汰賽")
 st.caption(
-    "限額 11 人｜種子 1～5 號首輪輪空，種子 6～11 號打勝部 R1｜累積 2 敗淘汰（總決賽支援 Bracket Reset）"
+    "限額 11 人｜種子 1～5 號首輪輪空，種子 6～11 號打勝部 R1｜累積 2 敗淘汰｜含季殿軍加賽與總決賽 Bracket Reset"
 )
 
 tab_reg, tab_bracket, tab_standings = st.tabs([
@@ -801,12 +845,14 @@ with tab_bracket:
 
         gf1_idx = idx_by_id["GF_1"]
         gf2_idx = idx_by_id["GF_2"]
+        third_idx = idx_by_id["THIRD"]
+
         gf1_pa = int(df_de11.at[gf1_idx, "選手A"])
         gf1_pb = int(df_de11.at[gf1_idx, "選手B"])
         gf1_w = int(df_de11.at[gf1_idx, "勝者"])
         need_reset = gf1_w != 0 and gf1_pb != 0 and gf1_w == gf1_pb
 
-        total_matches = 21 if need_reset else 20
+        total_matches = 22 if need_reset else 21
         done_cnt = sum(
             1
             for _, r in df_de11.iterrows()
@@ -818,17 +864,17 @@ with tab_bracket:
             f"### 📍 賽事進度：已完成 {done_cnt} / {total_matches} 場{reset_note}\n"
             f"* 🟢 **勝部存活（0 敗｜{len(alive_0)} 人）**：{'、'.join(alive_0) if alive_0 else '無'}\n"
             f"* 🟡 **敗部存活（1 敗｜{len(alive_1)} 人）**：{'、'.join(alive_1) if alive_1 else '無'}\n"
-            f"* ❌ **已淘汰（2 敗｜{len(elim_2)} 人）**：{'、'.join(elim_2) if elim_2 else '無'}"
+            f"* ❌ **已淘汰（2 敗以上｜{len(elim_2)} 人）**：{'、'.join(elim_2) if elim_2 else '無'}"
         )
 
         de_updated = False
 
         # ----------------------------------------
-        # 1. 總決賽專區 (Grand Final)
+        # 1. 總決賽 & 季殿軍加賽專區
         # ----------------------------------------
-        st.subheader("👑 總決賽 (Grand Final)")
+        st.subheader("👑 總決賽 & 季殿軍加賽 (Finals)")
         if need_reset:
-            col_gf1, col_gf2 = st.columns(2)
+            col_gf1, col_gf2, col_3rd = st.columns(3)
             with col_gf1:
                 de_updated |= render_de11_card(
                     df_de11,
@@ -845,8 +891,16 @@ with tab_bracket:
                     is_admin,
                     de_name_map,
                 )
+            with col_3rd:
+                de_updated |= render_de11_card(
+                    df_de11,
+                    third_idx,
+                    "🥉 季殿軍加賽（決定第 3、4 名）",
+                    is_admin,
+                    de_name_map,
+                )
         else:
-            col_gf1, _ = st.columns([1, 1])
+            col_gf1, col_3rd = st.columns(2)
             with col_gf1:
                 de_updated |= render_de11_card(
                     df_de11,
@@ -855,9 +909,22 @@ with tab_bracket:
                     is_admin,
                     de_name_map,
                 )
+            with col_3rd:
+                de_updated |= render_de11_card(
+                    df_de11,
+                    third_idx,
+                    "🥉 季殿軍加賽（決定第 3、4 名）",
+                    is_admin,
+                    de_name_map,
+                )
 
         # 檢查最終前 4 強是否出爐
         gf2_w = int(df_de11.at[gf2_idx, "勝者"])
+        third_pa = int(df_de11.at[third_idx, "選手A"])
+        third_pb = int(df_de11.at[third_idx, "選手B"])
+        third_w = int(df_de11.at[third_idx, "勝者"])
+        third_l = int(df_de11.at[third_idx, "敗者"])
+
         de_champ = 0
         de_runner = 0
         if gf1_w != 0 and gf1_w == gf1_pa:
@@ -868,15 +935,25 @@ with tab_bracket:
             de_runner = int(df_de11.at[gf2_idx, "敗者"])
 
         if de_champ != 0:
-            de_3rd = int(df_de11.at[idx_by_id["L_Final"], "敗者"])
-            de_4th = int(df_de11.at[idx_by_id["L_SF"], "敗者"])
-            st.balloons()
+            if third_w != 0:
+                third_str = f"{third_w}號 {de_name_map.get(third_w, '')}"
+                fourth_str = f"{third_l}號 {de_name_map.get(third_l, '')}"
+                st.balloons()
+            else:
+                vs_note = (
+                    f"（{third_pa}號 {de_name_map.get(third_pa, '')} vs {third_pb}號 {de_name_map.get(third_pb, '')}）"
+                    if third_pa != 0 and third_pb != 0
+                    else ""
+                )
+                third_str = f"⏳ 待季殿軍加賽決定{vs_note}"
+                fourth_str = "⏳ 待季殿軍加賽決定"
+
             st.success(f"""
             ### 🎉 11人雙敗淘汰賽 最終前 4 強榮譽榜：
             * 🥇 **冠軍**：{de_champ}號 {de_name_map.get(de_champ, '')}
             * 🥈 **亞軍**：{de_runner}號 {de_name_map.get(de_runner, '')}
-            * 🥉 **季軍**：{de_3rd}號 {de_name_map.get(de_3rd, '')}
-            * 🏅 **殿軍**：{de_4th}號 {de_name_map.get(de_4th, '')}
+            * 🥉 **季軍**：{third_str}
+            * 🏅 **殿軍**：{fourth_str}
             """)
 
         st.write("---")
@@ -971,10 +1048,10 @@ with tab_standings:
             if lid in losses_cnt:
                 losses_cnt[lid] += 1
 
-        # 依淘汰場次決定最終名次
-        placement: Dict[int, Tuple[int, str]] = {}
+        # 依淘汰場次與季殿軍加賽決定最終名次
+        placement: Dict[int, Tuple[float, str]] = {}
 
-        def set_place(pid: int, sort_rank: int, label: str) -> None:
+        def set_place(pid: int, sort_rank: float, label: str) -> None:
             if pid != 0:
                 placement[pid] = (sort_rank, label)
 
@@ -984,8 +1061,20 @@ with tab_standings:
             set_place(int(df_de11.at[idx_by_id[mid], "敗者"]), 7, "並列第 7 名")
         for mid in ["L_R3_1", "L_R3_2"]:
             set_place(int(df_de11.at[idx_by_id[mid], "敗者"]), 5, "並列第 5 名")
-        set_place(int(df_de11.at[idx_by_id["L_SF"], "敗者"]), 4, "🏅 殿軍 (第 4 名)")
-        set_place(int(df_de11.at[idx_by_id["L_Final"], "敗者"]), 3, "🥉 季軍 (第 3 名)")
+
+        l_sf_loser = int(df_de11.at[idx_by_id["L_SF"], "敗者"])
+        l_fin_loser = int(df_de11.at[idx_by_id["L_Final"], "敗者"])
+        third_w = int(df_de11.at[idx_by_id["THIRD"], "勝者"])
+        third_l = int(df_de11.at[idx_by_id["THIRD"], "敗者"])
+
+        if third_w != 0:
+            set_place(third_w, 3, "🥉 季軍 (第 3 名)")
+            set_place(third_l, 4, "🏅 殿軍 (第 4 名)")
+        else:
+            if l_fin_loser != 0:
+                set_place(l_fin_loser, 3, "⚔️ 待打季殿軍加賽 (原第3)")
+            if l_sf_loser != 0:
+                set_place(l_sf_loser, 3.5, "⚔️ 待打季殿軍加賽 (原第4)")
 
         gf1_pa = int(df_de11.at[idx_by_id["GF_1"], "選手A"])
         gf1_pb = int(df_de11.at[idx_by_id["GF_1"], "選手B"])
